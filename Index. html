@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Operación Casa</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0b0f0c;--fg:#e8f5e9;--ac:#7CFC00;--bad:#ff4d4d;box-sizing:border-box}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden}
+#vw{position:fixed;inset:0;overflow:hidden}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;transform-origin:center;transition:transform .25s}
+video{object-fit:cover}
+.hud{position:fixed;z-index:5}
+#cross{left:50%;top:50%;width:46px;height:46px;margin:-23px;border:2px solid var(--ac);border-radius:50%;pointer-events:none}
+#cross:before,#cross:after{content:"";position:absolute;background:var(--ac)}
+#cross:before{left:50%;top:-8px;bottom:-8px;width:2px;margin-left:-1px}
+#cross:after{top:50%;left:-8px;right:-8px;height:2px;margin-top:-1px}
+#scope{position:fixed;inset:0;z-index:4;pointer-events:none;opacity:0;transition:opacity .2s;background:radial-gradient(circle at center,transparent 28%,#000 29%)}
+.btn{border:2px solid var(--ac);background:#0008;color:var(--fg);border-radius:50%;font-weight:700;touch-action:manipulation}
+#fire{right:max(24px,env(safe-area-inset-right));bottom:24px;width:96px;height:96px;background:#ff4d4d99;border-color:#fff;font-size:15px}
+#zoom{right:150px;bottom:40px;width:64px;height:64px;font-size:13px}
+#weps{left:max(16px,env(safe-area-inset-left));bottom:20px;display:flex;gap:8px}
+#weps button{border-radius:12px;padding:10px 12px;font-size:13px}
+#weps button.on{background:var(--ac);color:#000}
+#stats{left:max(16px,env(safe-area-inset-left));top:12px;font-size:15px;font-weight:700;text-shadow:0 1px 3px #000}
+#msg{left:50%;top:22%;transform:translateX(-50%);font-size:26px;font-weight:900;text-shadow:0 2px 6px #000;pointer-events:none;opacity:0;transition:opacity .3s}
+#warn{top:12px;right:max(16px,env(safe-area-inset-right));font-size:12px;max-width:40vw;text-align:right;color:#ffd54f}
+.ov{position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:14px}
+.ov h1{margin:0;font-size:30px;color:var(--ac)}
+.ov p{margin:0;max-width:420px;line-height:1.4;font-size:15px}
+.ov button.go{background:var(--ac);color:#000;border:0;border-radius:12px;padding:14px 32px;font-size:18px;font-weight:800}
+#rot{display:none}
+@media (orientation:portrait){#rot{display:flex;z-index:30}}
+@keyframes fl{0%{opacity:.7}100%{opacity:0}}
+#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:6}
+</style></head><body>
+<div id="vw"><video id="v" playsinline muted autoplay></video><canvas id="c"></canvas></div>
+<div id="scope"></div><div id="flash"></div><div id="cross" class="hud"></div>
+<div id="stats" class="hud">Bajas: <span id="k">0</span> · Disparos: <span id="s">0</span></div>
+<div id="msg" class="hud"></div><div id="warn" class="hud"></div>
+<div id="weps" class="hud"></div>
+<button id="zoom" class="btn hud">MIRA</button>
+<button id="fire" class="btn hud">FUEGO</button>
+<div id="start" class="ov"><h1>OPERACIÓN CASA</h1>
+<p>Laser tag familiar con la cámara. Apunta con la mira a una persona: cabeza = baja de un tiro, pecho = 50%, brazos y piernas = 25%. Todo es virtual.</p>
+<p style="font-size:13px;opacity:.8">Gira el celular en horizontal y acepta el permiso de la cámara.</p>
+<p><b>Este juego necesita usar la cámara de tu teléfono.</b> Al tocar el botón, el navegador te pedirá permiso: elige <b>Permitir</b>.</p><p id="perr" style="color:#ffd54f;font-size:14px"></p><button class="go" id="go">PERMITIR CÁMARA Y JUGAR</button></div>
+<div id="rot" class="ov"><h1>↻</h1><p>Gira el celular en horizontal para jugar.</p></div>
+<script>
+window.onerror=function(m){var w=document.getElementById('warn');if(w)w.textContent='Error: '+m};
+var v=document.getElementById('v'),cv=document.getElementById('c'),cx=cv.getContext('2d'),vw=document.getElementById('vw');
+var W=[
+ {n:'Pistola',cd:350,z:1,tol:0.1,pel:1},
+ {n:'Francotirador',cd:1300,z:3,tol:0,pel:1,sn:1},
+ {n:'Escopeta',cd:950,z:1,tol:0.6,pel:1}
+];
+var cur=0,zoomOn=false,last=0,kills=0,shots=0,det=null,tracks=[],nid=1,actx=null;
+var wb=document.getElementById('weps');
+W.forEach(function(w,i){var b=document.createElement('button');b.className='btn'+(i?'':' on');b.textContent=w.n;b.onclick=function(){cur=i;[].forEach.call(wb.children,function(x,j){x.className='btn'+(j==i?' on':'')});if(!W[i].sn)setZoom(false)};wb.appendChild(b)});
+function setZoom(on){zoomOn=on&&W[cur].sn;var z=zoomOn?W[cur].z:1;v.style.transform=cv.style.transform='scale('+z+')';document.getElementById('scope').style.opacity=zoomOn?1:0}
+document.getElementById('zoom').onclick=function(){if(!W[cur].sn){say('Zoom solo con el francotirador',800);return}setZoom(!zoomOn)};
+function say(t,ms,col){var m=document.getElementById('msg');m.textContent=t;m.style.color=col||'#fff';m.style.opacity=1;clearTimeout(say.t);say.t=setTimeout(function(){m.style.opacity=0},ms||900)}
+function beep(f,d,type){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();var o=actx.createOscillator(),g=actx.createGain();o.type=type||'square';o.frequency.value=f;g.gain.setValueAtTime(.2,actx.currentTime);g.gain.exponentialRampToValueAtTime(.001,actx.currentTime+d);o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+d)}catch(e){}}
+function resize(){cv.width=innerWidth;cv.height=innerHeight}
+addEventListener('resize',resize);resize();
+document.getElementById('go').onclick=async function(){
+ var pe=document.getElementById('perr');pe.textContent='';
+ try{if(document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();if(screen.orientation&&screen.orientation.lock)await screen.orientation.lock('landscape')}catch(e){}
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){pe.textContent='Este navegador o vista no permite usar la cámara. Abre el enlace directamente en Chrome (fuera de la app).';return}
+ try{var st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});v.srcObject=st;st.getVideoTracks()[0].onended=function(){document.getElementById('warn').textContent='La cámara se apagó (otra app o el navegador la cerró).'};await v.play();document.getElementById('start').style.display='none'}
+ catch(e){pe.textContent=(e&&(e.name=='NotAllowedError'||e.name=='SecurityError'))?'Permiso de cámara bloqueado. Toca el candado junto a la dirección, activa Cámara y vuelve a tocar el botón.':'No se pudo abrir la cámara ('+(e&&e.name)+'). Toca el botón para intentar de nuevo.';return}
+ if('FaceDetector' in window){try{det=new FaceDetector({fastMode:true,maxDetectedFaces:6})}catch(e){}}
+ if(!det)document.getElementById('warn').textContent='Este navegador no detecta caras. Usa Chrome en Android para que cuenten los impactos.';
+ loop()};
+function zones(f){var x=f.x,y=f.y,w=f.width,h=f.height;return[
+ ['CABEZA',x-.1*w,y-.4*h,x+1.1*w,y+1.1*h,100],
+ ['PECHO',x-.6*w,y+1.1*h,x+1.6*w,y+3.2*h,50],
+ ['BRAZO',x-1.5*w,y+1.1*h,x-.6*w,y+3.4*h,25],
+ ['BRAZO',x+1.6*w,y+1.1*h,x+2.5*w,y+3.4*h,25],
+ ['PIERNA',x-.6*w,y+3.2*h,x+1.6*w,y+7*h,25]]}
+var busy=false;
+async function loop(){
+ if(det&&!busy&&v.videoWidth){busy=true;try{var fs=await det.detect(v);update(fs.map(function(f){return f.boundingBox}))}catch(e){}busy=false}
+ draw();setTimeout(loop,90)}
+function update(boxes){var now=Date.now();
+ boxes.forEach(function(b){var c=b.x+b.width/2,d=b.y+b.height/2,best=null,bd=1e9;
+  tracks.forEach(function(t){var dd=Math.hypot(t.cx-c,t.cy-d);if(dd<bd&&dd<b.width*2.5&&t.seen!=now){bd=dd;best=t}});
+  if(!best){best={id:nid++,hp:100,dead:0};tracks.push(best)}
+  best.b=b;best.cx=c;best.cy=d;best.seen=now;best.t=now});
+ tracks=tracks.filter(function(t){return now-t.t<5000});
+ tracks.forEach(function(t){if(t.dead&&now>t.dead){t.hp=100;t.dead=0}})}
+function draw(){cx.clearRect(0,0,cv.width,cv.height);if(!v.videoWidth)return;
+ var vwid=v.videoWidth,vh=v.videoHeight,s=Math.max(cv.width/vwid,cv.height/vh),ox=(cv.width-vwid*s)/2,oy=(cv.height-vh*s)/2,now=Date.now();
+ tracks.forEach(function(t){if(now-t.t>400||!t.b)return;var b=t.b,x=ox+b.x*s,y=oy+b.y*s,w=b.width*s;
+  cx.strokeStyle=t.dead?'#888':'#ff4d4d';cx.lineWidth=2;cx.strokeRect(x,y,w,b.height*s);
+  cx.fillStyle='#0009';cx.fillRect(x-w*.3,y-18,w*1.6,10);cx.fillStyle=t.hp>50?'#7CFC00':t.hp>25?'#ffd54f':'#ff4d4d';cx.fillRect(x-w*.3,y-18,w*1.6*Math.max(t.hp,0)/100,10)})}
+function fire(){var now=Date.now(),w=W[cur];if(now-last<w.cd)return;last=now;shots++;document.getElementById('s').textContent=shots;
+ beep(w.sn?160:w.n=='Escopeta'?110:300,w.sn?.4:.2,'sawtooth');if(navigator.vibrate)navigator.vibrate(w.sn?60:30);
+ var f=document.getElementById('flash');f.style.animation='none';void f.offsetWidth;f.style.animation='fl .15s';
+ if(!det||!v.videoWidth)return;
+ var px=v.videoWidth/2,py=v.videoHeight/2,hit=null;
+ tracks.forEach(function(t){if(hit||t.dead||Date.now()-t.t>500)return;var tol=t.b.width*w.tol,zs=zones(t.b);
+  for(var i=0;i<zs.length;i++){var z=zs[i];if(px>=z[1]-tol&&px<=z[3]+tol&&py>=z[2]-tol&&py<=z[4]+tol){hit={t:t,z:z};break}}});
+ if(!hit){say('Fallaste',500,'#aaa');return}
+ var t=hit.t,dmg=hit.z[5];t.hp-=dmg;beep(880,.1,'sine');
+ if(t.hp<=0){t.dead=Date.now()+4000;kills++;document.getElementById('k').textContent=kills;say('¡ELIMINADO! ('+hit.z[0]+')',1400,'#ff4d4d');beep(120,.5,'sawtooth')}
+ else say(hit.z[0]+' −'+dmg,800,'#ffd54f')}
+var fb=document.getElementById('fire');
+fb.addEventListener('touchstart',function(e){e.preventDefault();fire()},{passive:false});fb.onclick=fire;
+</script></body></html>
